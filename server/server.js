@@ -41,6 +41,109 @@ function calculateATS(text) {
   return Math.min(score, 100);
 }
 
+// Resume vs JD Match Score
+function calculateMatchScore(resumeText, jobDescription) {
+  if (!jobDescription.trim()) return 0;
+
+  const resume = resumeText.toLowerCase();
+
+  const stopWords = [
+    "requirements",
+    "preferred",
+    "responsibilities",
+    "developer",
+    "engineer",
+    "intern",
+    "experience",
+    "knowledge",
+    "skills",
+    "ability",
+    "candidate",
+    "looking",
+    "hiring",
+    "role",
+    "work",
+    "years",
+    "business",
+    "understanding",
+    "strong",
+  ];
+
+  const keywords = [
+    ...new Set(
+      jobDescription
+        .toLowerCase()
+        .split(/\W+/)
+        .filter(
+          (word) =>
+            word.length > 3 &&
+            !stopWords.includes(word)
+        )
+    ),
+  ];
+
+  let matched = 0;
+
+  keywords.forEach((word) => {
+    if (resume.includes(word)) {
+      matched++;
+    }
+  });
+
+  return Math.round(
+    (matched / keywords.length) * 100
+  );
+}
+
+// Missing Keywords
+function getMissingKeywords(
+  resumeText,
+  jobDescription
+) {
+  if (!jobDescription.trim()) return [];
+
+  const resume = resumeText.toLowerCase();
+
+  const stopWords = [
+    "requirements",
+    "preferred",
+    "responsibilities",
+    "developer",
+    "engineer",
+    "intern",
+    "experience",
+    "knowledge",
+    "skills",
+    "ability",
+    "candidate",
+    "looking",
+    "hiring",
+    "role",
+    "work",
+    "years",
+    "business",
+    "understanding",
+    "strong",
+  ];
+
+  const keywords = [
+    ...new Set(
+      jobDescription
+        .toLowerCase()
+        .split(/\W+/)
+        .filter(
+          (word) =>
+            word.length > 3 &&
+            !stopWords.includes(word)
+        )
+    ),
+  ];
+
+  return keywords
+    .filter((word) => !resume.includes(word))
+    .slice(0, 10);
+}
+
 // PDF / DOCX text extraction
 async function extractText(file) {
   const mime = file.mimetype;
@@ -60,7 +163,9 @@ async function extractText(file) {
 
       const content = await page.getTextContent();
 
-      const strings = content.items.map((item) => item.str);
+      const strings = content.items.map(
+        (item) => item.str
+      );
 
       text += strings.join(" ") + "\n";
     }
@@ -83,83 +188,127 @@ async function extractText(file) {
   return file.buffer.toString();
 }
 
-// Groq AI analysis
-async function getAIAnalysis(text) {
-  const response = await groq.chat.completions.create({
-    model: "llama-3.3-70b-versatile",
-    messages: [
-      {
-        role: "system",
-        content:
-          "You are a senior ATS resume reviewer and recruiter. Provide structured and actionable feedback.",
-      },
-      {
-        role: "user",
-        content: `
-Analyze this resume:
+// AI Analysis
+async function getAIAnalysis(
+  resumeText,
+  jobDescription
+) {
+  const response =
+    await groq.chat.completions.create({
+      model: "llama-3.3-70b-versatile",
+      messages: [
+        {
+          role: "system",
+          content:
+            "You are an ATS expert and technical recruiter. Return clean markdown.",
+        },
+        {
+          role: "user",
+          content: `
+Resume:
 
-${text}
+${resumeText}
 
-Return:
+Job Description:
 
-1. ATS Score Explanation
-2. Strengths
-3. Weaknesses
-4. Missing Sections
-5. Skills Improvement Suggestions
-6. Job Readiness Summary
-        `,
-      },
-    ],
-  });
+${jobDescription}
+
+Compare the resume against the job description.
+
+Return markdown:
+
+# Match Analysis
+
+## Matching Skills
+
+## Missing Skills
+
+## Strengths
+
+## Weaknesses
+
+## Resume Improvements
+
+## Interview Readiness
+          `,
+        },
+      ],
+    });
 
   return response.choices[0].message.content;
 }
 
-// Upload route
-app.post("/upload", upload.single("resume"), async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({
+// Upload Route
+app.post(
+  "/upload",
+  upload.single("resume"),
+  async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({
+          success: false,
+          error: "No file uploaded",
+        });
+      }
+
+      const text = await extractText(req.file);
+
+      if (!text || text.trim().length < 20) {
+        return res.status(400).json({
+          success: false,
+          error:
+            "Could not extract text from file",
+        });
+      }
+
+      const jobDescription =
+        req.body.jobDescription || "";
+
+      const score = calculateATS(text);
+
+      const matchScore = calculateMatchScore(
+        text,
+        jobDescription
+      );
+
+      const missingKeywords = getMissingKeywords(
+        text,
+        jobDescription
+      );
+
+      const analysis = await getAIAnalysis(
+        text,
+        jobDescription
+      );
+
+      res.json({
+        success: true,
+        score,
+        matchScore,
+        missingKeywords,
+        analysis,
+      });
+    } catch (error) {
+      console.error(error);
+
+      res.status(500).json({
         success: false,
-        error: "No file uploaded",
+        error: error.message,
       });
     }
-
-    const text = await extractText(req.file);
-
-    if (!text || text.trim().length < 20) {
-      return res.status(400).json({
-        success: false,
-        error: "Could not extract text from file",
-      });
-    }
-
-    const score = calculateATS(text);
-
-    const analysis = await getAIAnalysis(text);
-
-    res.json({
-      success: true,
-      score,
-      analysis,
-    });
-  } catch (error) {
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      error: error.message,
-    });
   }
-});
+);
 
-// Test route
+// Test Route
 app.get("/", (req, res) => {
-  res.send("AI Resume Analyzer API Running");
+  res.send(
+    "AI Resume Analyzer API Running"
+  );
 });
 
-// Start server
+// Start Server
 app.listen(5000, () => {
-  console.log("🚀 Server running on http://localhost:5000");
+  console.log(
+    "🚀 Server running on http://localhost:5000"
+  );
 });
